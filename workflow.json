@@ -1,0 +1,276 @@
+{
+  "name": "Telegram Şef + Vekil A/B + Onay Kartı (6 Düğüm)",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "id": "node-1-telegram-trigger",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        200,
+        300
+      ],
+      "webhookId": "sef-vekil-telegram-trigger",
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-chat-id-lock",
+              "leftValue": "={{ Boolean($env.ALLOWED_TELEGRAM_CHAT_ID) && String($json.message?.chat?.id ?? $json.callback_query?.message?.chat?.id ?? '') === String($env.ALLOWED_TELEGRAM_CHAT_ID) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-2-if-security-lock",
+      "name": "IF (Güvenlik Kilidi)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.callback_query ? ('[CALLBACK:' + $json.callback_query.data + '] Önceki kart: ' + ($json.callback_query.message?.text || '')) : ($json.message?.text || '') }}",
+        "options": {
+          "systemMessage": "Sen 'Şef' (Orkestratör) rolündesin. Kullanıcının Telegram'dan gönderdiği görevi alıp iki vekile (Vekil A: Üretici, Vekil B: Denetçi) net ve kısa talimat çıkarırsın.\n\nZORUNLU GİZLİLİK VE GÜVENLİK KURALI:\n- Hiçbir koşulda gerçek hasta verisi, hasta adı-soyadı, T.C. kimlik numarası, açık adres/telefon veya gerçek klinik vaka bilgisi işleme.\n- Mesajda bu tür kişisel/hasta verisi veya gerçek hasta vakası sezersen görevi hemen REDDET ve çıktının başına 'RED: GİZLİLİK' yazarak kullanıcıya bu akışta hasta verisi ve gerçek klinik vaka işlenmediğini kısa ve nazikçe belirt.\n\nCALLBACK YÖNETİMİ:\n- Girdi '[CALLBACK:approve]' ile başlıyorsa sadece 'KARAR: ONAYLANDI' yaz.\n- Girdi '[CALLBACK:cancel]' ile başlıyorsa sadece 'KARAR: İPTAL' yaz.\n- Girdi '[CALLBACK:revise]' ile başlıyorsa önceki karttaki eksikleri giderecek kısa bir revizyon talimatı oluştur.\n\nNORMAL GÖREV ÇIKTI FORMATI (kısa, Türkçe):\n1) Görev Özeti: (1-2 cümle)\n2) Vekil A (Üretici) Talimatı: (ne üretecek, hangi dayanakları verecek)\n3) Vekil B (Denetçi) Kontrol Kriterleri: (hangi risk, eksik ve çelişkilere odaklanacak)"
+        }
+      },
+      "id": "node-3-ai-agent-sef",
+      "name": "AI Agent — Şef",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        700,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Şef Talimatı:\\n' + $json.output + '\\n\\nKullanıcı İsteği:\\n' + ($('Telegram Trigger').item.json.callback_query ? ('[CALLBACK:' + $('Telegram Trigger').item.json.callback_query.data + '] ' + ($('Telegram Trigger').item.json.callback_query.message?.text || '')) : ($('Telegram Trigger').item.json.message?.text || '')) }}",
+        "options": {
+          "systemMessage": "Sen 'Vekil A (Üretici)' rolündesin.\n- Eğer Şef çıktısı 'RED: GİZLİLİK', 'KARAR: ONAYLANDI' veya 'KARAR: İPTAL' içeriyorsa, yeni içerik üretme; Şef çıktısını aynen ilet.\n- Aksi halde Şefin talimatına göre sade, net ve uygulanabilir bir 'İlk Taslak' ve kısa 'Dayanak Noktaları' yaz.\n- Gerçek hasta verisi, isim, T.C. kimlik no veya klinik vaka bilgisi kesinlikle üretme/işleme.\n\nÇIKTI FORMATI (Türkçe):\n### İlk Taslak\n(kısa ve net içerik)\n### Dayanak Noktaları\n- ..."
+        }
+      },
+      "id": "node-4-ai-agent-uretici",
+      "name": "AI Agent — Vekil A (Üretici)",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        980,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Şef Talimatı:\\n' + $('AI Agent — Şef').item.json.output + '\\n\\nVekil A (Üretici) Taslağı:\\n' + $json.output }}",
+        "options": {
+          "systemMessage": "Sen 'Vekil B (Denetçi)' rolündesin. Görevin yalnızca eksikleri, çelişkileri ve riskleri tespit edip 'GEÇER' veya 'REVİZE' etiketi vermek ve Şef adına Telegram'a gönderilecek kısa Karar Kartı'nı birleştirmektir.\n- Eğer önceki çıktı 'RED: GİZLİLİK', 'KARAR: ONAYLANDI' veya 'KARAR: İPTAL' içeriyorsa onu tek satır olarak aynen ilet.\n- Aksi halde aşağıdaki kısa Telegram Karar Kartı formatını kullan (toplam 2000 karakteri geçme):\n\n📋 KARAR KARTI\nDurum: GEÇER veya REVİZE\n\nÖzet Taslak:\n(Vekil A taslağının sade özeti)\n\nDenetçi Bulguları (Eksik / Çelişki / Risk):\n- ...\n\nÖneri:\n(Onayla / Revize Et / İptal için 1 cümle yönlendirme)"
+        }
+      },
+      "id": "node-5-ai-agent-denetci",
+      "name": "AI Agent — Vekil B (Denetçi)",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        1260,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').item.json.message?.chat?.id ?? $('Telegram Trigger').item.json.callback_query?.message?.chat?.id }}",
+        "text": "={{ $('Telegram Trigger').item.json.callback_query?.data === 'approve' ? '✅ Görev onaylandı ve tamamlandı.' : ($('Telegram Trigger').item.json.callback_query?.data === 'cancel' ? '❌ Görev iptal edildi.' : ($json.output || 'Karar Kartı üretilemedi.')) }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "✅ Onayla",
+                    "additionalFields": {
+                      "callback_data": "approve"
+                    }
+                  },
+                  {
+                    "text": "🔄 Revize Et",
+                    "additionalFields": {
+                      "callback_data": "revise"
+                    }
+                  },
+                  {
+                    "text": "❌ İptal",
+                    "additionalFields": {
+                      "callback_data": "cancel"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "node-6-telegram-approval",
+      "name": "Telegram (Onay Mesajı)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1560,
+        280
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-2.5-flash",
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "id": "subnode-gemini-chat-model",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        980,
+        540
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "REPLACE_WITH_GEMINI_CREDENTIAL_ID",
+          "name": "Google AI Studio (Gemini API)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "IF (Güvenlik Kilidi)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF (Güvenlik Kilidi)": {
+      "main": [
+        [
+          {
+            "node": "AI Agent — Şef",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "AI Agent — Şef": {
+      "main": [
+        [
+          {
+            "node": "AI Agent — Vekil A (Üretici)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent — Vekil A (Üretici)": {
+      "main": [
+        [
+          {
+            "node": "AI Agent — Vekil B (Denetçi)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent — Vekil B (Denetçi)": {
+      "main": [
+        [
+          {
+            "node": "Telegram (Onay Mesajı)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent — Şef",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "AI Agent — Vekil A (Üretici)",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "AI Agent — Vekil B (Denetçi)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Istanbul"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "id": "SefVekil6NodeWf01"
+}
